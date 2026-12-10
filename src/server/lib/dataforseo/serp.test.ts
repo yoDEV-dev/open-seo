@@ -71,18 +71,15 @@ describe("rank check task queue", () => {
       ),
     ).toEqual(["https://api.dataforseo.com/v3/serp/google/organic/task_post"]);
 
-    // Every posted task asks DataForSEO to stop crawling at the target's
-    // organic listing — that is what cuts the actual crawl cost for ranking
-    // domains without false "not ranking" stops on sitelinks/PAA mentions.
-    const stopCrawl = {
-      stop_crawl_on_match: [
-        { match_value: "example.com", match_type: "with_subdomains" },
-      ],
-      find_targets_in: ["organic"],
-    };
-    expect(
-      parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]),
-    ).toMatchObject([stopCrawl, stopCrawl, stopCrawl]);
+    // DataForSEO rejects stop_crawl_on_match for the google engine with
+    // 40501 "Invalid Field" (since early December 2026), which failed every
+    // scheduled rank check. Posted tasks must not ask for an early stop.
+    const body = parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]);
+    expect(Array.isArray(body) && body.length === 3).toBe(true);
+    for (const task of body as Array<Record<string, unknown>>) {
+      expect(task.stop_crawl_on_match ?? null).toBeNull();
+      expect(task.find_targets_in ?? null).toBeNull();
+    }
     expect(result.data).toEqual([
       {
         keyword: "alpha",
