@@ -21,6 +21,23 @@ function clampSerpDepth(depth: number): number {
   return Math.min(100, Math.max(10, depth));
 }
 
+/**
+ * Google now routes organic result links through google.com/goto redirects.
+ * Live requests return those redirects (domain "google.com") unless asked to
+ * resolve them, which breaks domain matching for rank checks. Queued
+ * (standard) tasks resolve them by default. dataforseo-client 2.0.19 predates
+ * the resolve_goto_urls field and its toJSON drops unknown fields, so add it
+ * here. Remove once the SDK is upgraded and sets it natively.
+ */
+const requestJsonSchema = z.record(z.string(), z.unknown());
+
+class LiveAdvancedRequestResolvingGoto extends SerpGoogleOrganicLiveAdvancedRequestInfo {
+  override toJSON(data?: Record<string, unknown>): Record<string, unknown> {
+    const json: unknown = super.toJSON(data);
+    return { ...requestJsonSchema.parse(json), resolve_goto_urls: true };
+  }
+}
+
 // Kept as a hand-written schema: the SDK's BaseSerpApiElementItem type omits
 // etv / estimated_paid_traffic_cost / backlinks_info / rank_changes, which we
 // rely on. The fields survive deserialization (the SDK copies unknown keys), so
@@ -66,7 +83,7 @@ export async function fetchLiveSerp(input: {
   languageCode: string;
 }): Promise<DataforseoApiResponse<SerpLiveItem[]>> {
   const response = await serpApi().googleOrganicLiveAdvanced([
-    new SerpGoogleOrganicLiveAdvancedRequestInfo({
+    new LiveAdvancedRequestResolvingGoto({
       keyword: input.keyword,
       location_code: input.locationCode,
       language_code: input.languageCode,
@@ -131,7 +148,7 @@ export async function fetchRankCheckSerp(input: {
     ? { location_name: input.locationName }
     : { location_code: input.locationCode };
   const response = await serpApi().googleOrganicLiveAdvanced([
-    new SerpGoogleOrganicLiveAdvancedRequestInfo({
+    new LiveAdvancedRequestResolvingGoto({
       keyword: input.keyword,
       ...locationParams,
       language_code: input.languageCode,

@@ -16,6 +16,9 @@ const API_BASE = "https://api.dataforseo.com";
 const MAX_DATAFORSEO_ERROR_PAYLOAD_LENGTH = 1600;
 // Safety ceiling on any live call (Lighthouse is the slowest, ~tens of seconds).
 const DATAFORSEO_REQUEST_TIMEOUT_MS = 60_000;
+// SERP calls that resolve Google's goto redirect links take up to 260s
+// (DataForSEO's documented cap), well past the default ceiling.
+const DATAFORSEO_SERP_REQUEST_TIMEOUT_MS = 270_000;
 // Retry idempotent reads on transient 5xx. Total attempts = retries + 1; the
 // shared request-timeout signal still caps overall wall time.
 const DATAFORSEO_MAX_RETRIES = 2;
@@ -65,15 +68,17 @@ function formatDataforseoRequestPath(url: RequestInfo): string {
  * (which return HTTP 200) are handled downstream by {@link assertOk}. An
  * optional classifier maps recognised HTTP failures to product errors.
  */
-function createAuthenticatedFetch(classify?: DataforseoErrorClassifier) {
+function createAuthenticatedFetch(
+  classify?: DataforseoErrorClassifier,
+  timeoutMs = DATAFORSEO_REQUEST_TIMEOUT_MS,
+) {
   return async (url: RequestInfo, init?: RequestInit): Promise<Response> => {
     const apiKey = await getRequiredEnvValue("DATAFORSEO_API_KEY");
     const headers = new Headers(init?.headers);
     headers.set("Authorization", `Basic ${apiKey}`);
     // Resolve the signal once so retries share the overall request timeout
-    // rather than restarting a fresh 60s budget on each attempt.
-    const signal =
-      init?.signal ?? AbortSignal.timeout(DATAFORSEO_REQUEST_TIMEOUT_MS);
+    // rather than restarting a fresh budget on each attempt.
+    const signal = init?.signal ?? AbortSignal.timeout(timeoutMs);
 
     for (let attempt = 0; ; attempt++) {
       const response = await fetch(url, { ...init, headers, signal });
@@ -116,15 +121,16 @@ function createAuthenticatedFetch(classify?: DataforseoErrorClassifier) {
   };
 }
 
-function http(classify?: DataforseoErrorClassifier) {
-  return { fetch: createAuthenticatedFetch(classify) };
+function http(classify?: DataforseoErrorClassifier, timeoutMs?: number) {
+  return { fetch: createAuthenticatedFetch(classify, timeoutMs) };
 }
 
 // Per-section API factories. Each is created per-request so the auth secret is
 // read lazily (it lives in the Worker env, not in module scope).
 export const labsApi = () => new DataforseoLabsApi(API_BASE, http());
 export const keywordsDataApi = () => new KeywordsDataApi(API_BASE, http());
-export const serpApi = () => new SerpApi(API_BASE, http());
+export const serpApi = () =>
+  new SerpApi(API_BASE, http(undefined, DATAFORSEO_SERP_REQUEST_TIMEOUT_MS));
 export const businessDataApi = () => new BusinessDataApi(API_BASE, http());
 export const onPageApi = () => new OnPageApi(API_BASE, http());
 // Account/appendix data (spend, balance, rates). userData() is FREE ($0) and
