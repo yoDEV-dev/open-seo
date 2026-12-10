@@ -1,13 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 vi.mock("@/server/lib/runtime-env", () => ({
   getRequiredEnvValue: vi.fn(async () => "test-api-key"),
 }));
 
 import {
+  fetchLiveSerp,
+  fetchRankCheckSerp,
   fetchRankCheckTaskResult,
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
+
+const requestTasksSchema = z.array(z.record(z.string(), z.unknown()));
 
 function parseDataforseoRequestBody(init: RequestInit | undefined): unknown {
   const body = init?.body;
@@ -71,18 +76,17 @@ describe("rank check task queue", () => {
       ),
     ).toEqual(["https://api.dataforseo.com/v3/serp/google/organic/task_post"]);
 
-    // Every posted task asks DataForSEO to stop crawling at the target's
-    // organic listing — that is what cuts the actual crawl cost for ranking
-    // domains without false "not ranking" stops on sitelinks/PAA mentions.
-    const stopCrawl = {
-      stop_crawl_on_match: [
-        { match_value: "example.com", match_type: "with_subdomains" },
-      ],
-      find_targets_in: ["organic"],
-    };
-    expect(
+    // DataForSEO rejects stop_crawl_on_match for the google engine with
+    // 40501 "Invalid Field" (since early December 2026), which failed every
+    // scheduled rank check. Posted tasks must not ask for an early stop.
+    const body = requestTasksSchema.parse(
       parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]),
-    ).toMatchObject([stopCrawl, stopCrawl, stopCrawl]);
+    );
+    expect(body).toHaveLength(3);
+    for (const task of body) {
+      expect(task.stop_crawl_on_match ?? null).toBeNull();
+      expect(task.find_targets_in ?? null).toBeNull();
+    }
     expect(result.data).toEqual([
       {
         keyword: "alpha",
@@ -173,5 +177,79 @@ describe("rank check task queue", () => {
         serpFeatures: ["organic"],
       },
     });
+  });
+});
+
+describe("live SERP requests", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function mockLiveResponse() {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        status_code: 20000,
+        tasks: [
+          {
+            status_code: 20000,
+            cost: 0.002,
+            path: ["v3", "serp", "google", "organic", "live", "advanced"],
+            result: [
+              {
+                items: [
+                  {
+                    type: "organic",
+                    rank_group: 3,
+                    rank_absolute: 4,
+                    domain: "www.example.com",
+                    url: "https://www.example.com/page",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  // Google wraps organic links in google.com/goto redirects; live requests
+  // only return real domains when asked to resolve them.
+  it("asks rank checks to resolve goto links and not to stop early", async () => {
+    const fetchMock = mockLiveResponse();
+
+    const result = await fetchRankCheckSerp({
+      keyword: "alpha",
+      keywordId: "kw-1",
+      locationCode: 2724,
+      languageCode: "es",
+      device: "desktop",
+      targetDomain: "example.com",
+      depth: 40,
+    });
+
+    const body = parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]);
+    expect(body).toMatchObject([
+      { keyword: "alpha", depth: 40, resolve_goto_urls: true },
+    ]);
+    const [task] = requestTasksSchema.parse(body);
+    expect(task?.stop_crawl_on_match ?? null).toBeNull();
+    expect(result.data.position).toBe(4);
+  });
+
+  it("asks ad-hoc SERP lookups to resolve goto links", async () => {
+    const fetchMock = mockLiveResponse();
+
+    await fetchLiveSerp({
+      keyword: "alpha",
+      locationCode: 2724,
+      languageCode: "es",
+    });
+
+    expect(
+      parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]),
+    ).toMatchObject([{ keyword: "alpha", resolve_goto_urls: true }]);
   });
 });

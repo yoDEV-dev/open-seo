@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "open-seo",
+  "account_id": "28593e4228a47e04caadaf7f8557bab8",
   "main": "src/server.ts",
   "compatibility_date": "2025-09-02",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -73,18 +74,18 @@
   "kv_namespaces": [
     {
       "binding": "KV",
-      "id": "4abd52f3f2c549ac83cc2cb4ceec8620",
+      "id": "cc70a6b3aa8c456d92777947b74cd583",
     },
     {
       "binding": "OAUTH_KV",
-      "id": "bd1759494309474a9b423b029967b0db",
+      "id": "77cb53a9e90b4f988844a0e1fb3ec802",
     },
   ],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "open-seo",
-      "database_id": "37bee90a-e1aa-404f-b01e-b0d1d479bda1",
+      "database_name": "open-seo-yodev",
+      "database_id": "5a188317-a730-4626-887d-88b8765a5e22",
       "migrations_dir": "drizzle",
     },
   ],
@@ -107,7 +108,7 @@
   // ],
   "r2_buckets": [
     {
-      "bucket_name": "open-seo",
+      "bucket_name": "open-seo-yodev",
       "binding": "R2",
     },
   ],
